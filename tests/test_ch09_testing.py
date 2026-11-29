@@ -36,8 +36,15 @@ def test_dagbag_reports_deliberately_broken_dag_outside_dags_folder():
     assert bag.dags == {}
 
 
-def test_cli_list_import_errors_for_broken_dag_folder():
-    env = dict(os.environ, AIRFLOW__CORE__DAGS_FOLDER=str(BROKEN))
+def test_cli_list_import_errors_for_broken_dag_folder(tmp_path):
+    # Own throwaway metadata DB: reserializing broken_dags/ must not leave import-error
+    # rows (or remove serialized DAGs) in the DB the other tests use.
+    env = dict(
+        os.environ,
+        AIRFLOW__CORE__DAGS_FOLDER=str(BROKEN),
+        AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=f"sqlite:///{tmp_path}/ch09-broken.db",
+    )
+    cli(env, "db", "migrate")
     cli(env, "dags", "reserialize")
     r = subprocess.run(["airflow", "dags", "list-import-errors"], env=env, capture_output=True, text=True)
     assert r.returncode != 0, "list-import-errors exits non-zero when there are import errors"

@@ -74,10 +74,12 @@ def cli(env, *args):
 
 
 @contextlib.contextmanager
-def real_scheduler(extra_env=None, dag_processor=False):
+def real_scheduler(extra_env=None, dag_processor=False, before_start=None):
     """Start `airflow api-server` + `airflow scheduler`; yield (env, tails) and always clean up.
 
     `tails()` returns the log tails, to attach to assertion messages.
+    `before_start(env)`, if given, runs after the env is built but before any process
+    starts (e.g. to reserialize DAGs or emit events the scheduler must find on boot).
     """
     port = _free_port()
     env = dict(
@@ -101,6 +103,8 @@ def real_scheduler(extra_env=None, dag_processor=False):
     procs = []
     try:
         try:
+            if before_start is not None:
+                before_start(env)
             with open(logs["api-server"], "w") as f:
                 procs.append(subprocess.Popen(["airflow", "api-server", "--port", str(port)], env=env, stdout=f, stderr=subprocess.STDOUT))
             _wait_http(f"http://localhost:{port}/api/v2/version", time.time() + 90, "api-server")

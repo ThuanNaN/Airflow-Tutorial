@@ -224,6 +224,22 @@ tests/test_ch06_connections_variables.py::test_cli_reads_env_connection PASSED [
 ============================== 3 passed in 6.98s ===============================
 ```
 
+Signature, exception text and `airflow.sdk` import attempts (throwaway script run in the container, log lines filtered with grep, printed lines unedited):
+
+```text
+inspect.signature(Variable.get) -> (key: 'str', default: 'Any' = NOTSET, deserialize_json: 'bool' = False)
+type: airflow.sdk.exceptions.AirflowRuntimeError
+str(e): VARIABLE_NOT_FOUND: {'message': 'Variable ch06_missing not found'}
+repr(e): AirflowRuntimeError("VARIABLE_NOT_FOUND: {'message': 'Variable ch06_missing not found'}")
+e.error: ErrorResponse(error=<ErrorType.VARIABLE_NOT_FOUND: 'VARIABLE_NOT_FOUND'>, detail={'message': 'Variable ch06_missing not found'}, type='ErrorResponse')
+from airflow.sdk import Pool: ImportError: cannot import name 'Pool' from 'airflow.sdk' (/home/airflow/.local/lib/python3.13/site-packages/airflow/sdk/__init__.py)
+from airflow.sdk import BaseNotifier: OK
+from airflow.sdk import Notifier: ImportError: cannot import name 'Notifier' from 'airflow.sdk' (/home/airflow/.local/lib/python3.13/site-packages/airflow/sdk/__init__.py)
+from airflow.sdk import BaseHook: OK
+from airflow.sdk import Variable: OK
+from airflow.sdk import Connection: OK
+```
+
 ## ch08 - pools and concurrency
 
 Output of a small script (a throwaway `tests/_rec.py`, not committed) that used the same `real_scheduler()` helper as the tests: it set the pool, started a real `airflow api-server` + `airflow scheduler`, triggered the DAG with `airflow dags trigger`, then read each task instance's `start_date`/`end_date` from the metadata DB (shown as seconds after the first start). Task bodies sleep 3 s (`HOLD_SECONDS`).
@@ -492,8 +508,8 @@ tests/test_ch11_ml_gate.py::test_accuracy_is_deterministic PASSED        [100%]
 
 - Variable lookup: the value is supplied only by `AIRFLOW_VAR_CH06_GREETING`; `test_variable_is_not_in_database` asserts the metadata DB has no `ch06_greeting` row. `airflow variables list` and `airflow connections list` print a warning that env-defined entries are not listed, then `No data found`; `airflow variables get` / `airflow connections get` do resolve env-defined entries.
 - `{{ var.value.ch06_greeting }}` resolves from the env var too (returned `HeLLo-World`). The old lesson's claim that the template reads the DB only is wrong.
-- `airflow.sdk.Variable.get` signature in 3.4.0: `(key, default=NOTSET, deserialize_json=False)`; the old `default_var=` keyword does not exist on this class. `Variable.get("missing")` inside a task raises `airflow.sdk.exceptions.AirflowRuntimeError` (an `Exception` subclass, not `KeyError`), error code `VARIABLE_NOT_FOUND`; the same exception was seen when called outside a task. `default="fallback"` returns the default. (The review saw `KeyError` with the legacy `airflow.models.Variable`; that class was not tested here.)
-- Connection API: `from airflow.sdk import BaseHook` then `BaseHook.get_connection("ch06_db")` imports warning-free (guarded by `test_dags_import`). `airflow.sdk.Connection` exposes `Connection.get(conn_id)`; only `BaseHook.get_connection` is used in the DAG. `airflow.sdk` has no `Variable`-style `Pool` or `Notifier` exports (only `BaseHook` matches `ook|ool|otif`).
+- `airflow.sdk.Variable.get` signature in 3.4.0: `(key, default=NOTSET, deserialize_json=False)`; the old `default_var=` keyword does not exist on this class. `Variable.get("missing")` inside a task raises `airflow.sdk.exceptions.AirflowRuntimeError` (an `Exception` subclass, not `KeyError`), error code `VARIABLE_NOT_FOUND`, message `VARIABLE_NOT_FOUND: {'message': 'Variable ch06_missing not found'}` (recorded above); the same exception type was seen when called outside a task. `default="fallback"` returns the default. (The review saw `KeyError` with the legacy `airflow.models.Variable`; that class was not tested here.)
+- Connection API: `from airflow.sdk import BaseHook` then `BaseHook.get_connection("ch06_db")` imports warning-free (guarded by `test_dags_import`). `airflow.sdk.Connection` exposes `Connection.get(conn_id)`; only `BaseHook.get_connection` is used in the DAG. Per the import attempts above, `from airflow.sdk import Pool` and `Notifier` fail with ImportError, while `BaseNotifier`, `BaseHook`, `Variable`, `Connection` import.
 - Masking: under `airflow dags test` (in-process) and via the CLI, NOTHING was masked: the variable whose name contains `password` and the connection password were printed in clear. The `airflow connections get` table shows `password` (`pw123`) and `get_uri` in clear. Masking under a real scheduler/worker run was NOT verified, so no claim is made about it.
 
 ### ch08 notes

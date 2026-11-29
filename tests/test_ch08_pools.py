@@ -2,7 +2,21 @@ import itertools
 import os
 import uuid
 
+import subprocess
+
+import pytest
+
 from helpers import cli, real_scheduler, run_dag, wait_dag_run
+
+
+@pytest.fixture(autouse=True)
+def restore_state():
+    """Leave no pool and no unpaused ch08 DAG behind, so tests do not depend on order."""
+    yield
+    env = dict(os.environ)
+    subprocess.run(["airflow", "pools", "delete", "ch08_pool"], env=env, capture_output=True)
+    for dag_id in ("ch08_pools", "ch08_max_active"):
+        subprocess.run(["airflow", "dags", "pause", dag_id], env=env, capture_output=True)
 
 
 def _intervals(run):
