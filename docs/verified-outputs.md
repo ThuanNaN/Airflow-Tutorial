@@ -292,6 +292,125 @@ tests/test_ch08_pools.py::test_dags_test_runs_tasks_one_by_one_regardless_of_poo
 ======================== 6 passed in 108.21s (0:01:48) =========================
 ```
 
+## ch09 - testing and debugging DAGs
+
+```console
+$ airflow tasks clear --help | head -3
+Usage: airflow tasks clear [-h] [-B BUNDLE_NAME] [-R] [-d] [-e END_DATE] [-f]
+                           [-r] [-s START_DATE] [-t TASK_REGEX] [-u] [-v] [-y]
+                           dag_id
+[exit code: 0]
+```
+
+```console
+$ airflow tasks clear ch09_testing -t extract -d 2025-01-02
+
+airflow command error: unrecognized arguments: 2025-01-02, see help above.
+Usage: airflow [-h] GROUP_OR_COMMAND ...
+
+Positional Arguments:
+  GROUP_OR_COMMAND
+
+    Groups
+      assets            Manage assets
+      aws-auth-manager  Manage resources used by AWS auth manager
+      backfill          Manage backfills
+      celery            Celery components
+      config            View configuration
+      connections       Manage connections
+      dags              Manage DAGs
+      db                Database operations
+      db-manager        Manage externally connected database managers
+      fab-db            Manage FAB
+      jobs              Manage jobs
+      kubernetes        Tools to help run the KubernetesExecutor
+      partitions        Manage Dag run partition metadata
+      pools             Manage pools
+      providers         Display providers
+      roles             Manage roles
+      state-store       Manage task and asset state storage
+      tasks             Manage tasks
+      teams             Manage teams
+      users             Manage users
+      variables         Manage variables
+
+    Commands:
+      api-server        Start an Airflow API server instance
+      cheat-sheet       Display cheat sheet
+      dag-processor     Start a dag processor instance
+      info              Show information about current Airflow and environment
+      kerberos          Start a kerberos ticket renewer
+      permissions-cleanup
+                        Clean up DAG permissions in Flask-AppBuilder tables
+      plugins           Dump information about loaded plugins
+      rotate-fernet-key
+                        Rotate encrypted connection credentials and variables
+      scheduler         Start a scheduler instance
+      standalone        Run an all-in-one copy of Airflow
+      sync-perm         Update permissions for existing roles and optionally
+                        DAGs
+      triggerer         Start a triggerer instance
+      version           Show the version
+
+Options:
+  -h, --help            show this help message and exit
+[exit code: 2]
+```
+
+```console
+$ airflow tasks test ch09_testing extract 2026-01-02 2>&1 | grep -E "Done. Returned|ERROR|Error" | sed -E "s/ \[airflow[^]]*\] loc=.*//"
+2026-11-29T16:45:00.721250Z [info     ] Done. Returned value was: 4   
+```
+
+```console
+$ airflow tasks test ch09_testing extract 2026-01-02 >/dev/null 2>&1; airflow dags list-runs ch09_testing
+No data found
+```
+
+```console
+$ airflow dags test ch09_testing 2026-01-02 >/dev/null 2>&1; airflow dags list-runs ch09_testing
+dag_id       | run_id                                   | state   | run_after                        | logical_date              | start_date                       | end_date                        
+=============+==========================================+=========+==================================+===========================+==================================+=================================
+ch09_testing | manual__2026-11-29T16:45:11.465893+00:00 | success | 2026-11-29T16:45:11.465893+00:00 | 2026-01-02T00:00:00+00:00 | 2026-11-29T16:45:11.501103+00:00 | 2026-11-29T16:45:13.410589+00:00
+                                                                                                                                                                                                      
+```
+
+```console
+$ AIRFLOW__CORE__DAGS_FOLDER=/opt/airflow/repo/broken_dags airflow dags reserialize >/dev/null 2>&1; AIRFLOW__CORE__DAGS_FOLDER=/opt/airflow/repo/broken_dags airflow dags list-import-errors
+bundle_name | filepath         | error                                                                         
+============+==================+===============================================================================
+dags-folder | broken_syntax.py | Traceback (most recent call last):                                            
+            |                  |   File "<frozen importlib._bootstrap_external>", line 1091, in source_to_code 
+            |                  |   File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed
+            |                  |   File "/opt/airflow/repo/broken_dags/broken_syntax.py", line 7               
+            |                  |     message = "unterminated string                                            
+            |                  |               ^                                                               
+            |                  | SyntaxError: unterminated string literal (detected at line 7)                 
+            |                  |                                                                               
+                                                                                                               
+[exit code: 1]
+```
+
+```console
+$ cd dags && python -c "import ch09_testing as m; print(m.transform.function(4), m.extract.function())"  # via a short script
+_TaskDecorator True
+transform.function(4) -> 17
+extract.function() -> 4
+```
+
+```console
+$ pytest -v tests/test_ch09_testing.py 2>&1 | grep -E 'PASSED|FAILED|passed|failed'
+tests/test_ch09_testing.py::test_dagbag_has_no_import_errors_for_real_dags PASSED [ 12%]
+tests/test_ch09_testing.py::test_dagbag_include_examples_kwarg_is_gone PASSED [ 25%]
+tests/test_ch09_testing.py::test_dagbag_reports_deliberately_broken_dag_outside_dags_folder PASSED [ 37%]
+tests/test_ch09_testing.py::test_cli_list_import_errors_for_broken_dag_folder PASSED [ 50%]
+tests/test_ch09_testing.py::test_task_function_attribute_runs_body_without_airflow PASSED [ 62%]
+tests/test_ch09_testing.py::test_dag_test_creates_dag_run_and_succeeds PASSED [ 75%]
+tests/test_ch09_testing.py::test_cli_tasks_test_runs_single_task PASSED  [ 87%]
+tests/test_ch09_testing.py::test_tasks_clear_flags_downstream_vs_dates PASSED [100%]
+============================== 8 passed in 17.54s ==============================
+```
+
 ## Notes found while verifying (not output blocks)
 
 - Asset-triggered run (verified by `test_producer_emits_asset_event_and_consumer_run_has_no_logical_date`, which reserializes DAGs, runs the producer, then starts a real `airflow api-server` and `airflow scheduler` inside the container): the scheduler creates a DagRun with `run_type == asset_triggered` and `logical_date is None`. Inside the task, `get_current_context()` has NO `logical_date` key (an earlier version of the consumer that used `ctx["logical_date"]` failed with `KeyError: 'logical_date'` during development; that failure output was not recorded here), so `ctx.get("logical_date")` returns `None` and `"logical_date" in ctx` is `False`.
@@ -316,3 +435,11 @@ tests/test_ch08_pools.py::test_dags_test_runs_tasks_one_by_one_regardless_of_poo
 - `max_active_tasks=2` (DAG parameter, not `max_active_tasks_per_dag`) kept at most 2 of 4 tasks running at once (max concurrency 2, second pair started ~4 s later). `get_dag("ch08_max_active").max_active_tasks == 2`.
 - The pool of one slot shows a gap of ~0.4-0.9 s between one task's end and the next start (scheduling latency); the numbers vary run to run.
 - `airflow pools set` prints `Pool ch08_pool created`; `airflow pools list/get` print the table above (columns `pool | slots | description | include_deferred | team_name`).
+
+### ch09 notes
+
+- `DagBag(dag_folder=..., include_examples=False)` raises `TypeError` mentioning `include_examples` (asserted); `DagBag(dag_folder=...)` works and exposes `import_errors` and `dags`.
+- Unit-testing a `@task`: the decorated object has a `.function` attribute holding the plain function in 3.4.0 (`transform.function(4) == 17`), no scheduler or DB needed. The DAG's `task_dict["transform"].python_callable(4)` also works.
+- `airflow dags test` creates a real `manual__...` DagRun (listed by `dags list-runs`); `airflow tasks test` ran the task (`Done. Returned value was: 4`) but `dags list-runs` still printed `No data found`, i.e. no DagRun was listed afterwards (in this fresh DB).
+- `airflow dags list-import-errors` exits with code 1 when there are import errors (the table is on stdout); it needs `airflow dags reserialize` first. The broken file lives in `broken_dags/`, loaded explicitly by pointing `AIRFLOW__CORE__DAGS_FOLDER` / `DagBag(dag_folder=...)` at it; `dags/` stays warning- and error-free.
+- `airflow tasks clear`: `-d` is `--downstream` (a flag, takes no value), dates are `-s/--start-date` and `-e/--end-date`; `-d 2025-01-02` fails with `unrecognized arguments: 2025-01-02` and exit code 2 (the error is followed by the global help text). Real usage line is in the first block.
