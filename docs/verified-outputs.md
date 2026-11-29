@@ -411,6 +411,40 @@ tests/test_ch09_testing.py::test_tasks_clear_flags_downstream_vs_dates PASSED [1
 ============================== 8 passed in 17.54s ==============================
 ```
 
+## ch10 - callbacks and notifiers
+
+Output of a throwaway script (`tests/_tmp.py`, not committed) using the same helpers as the tests (log lines and tracebacks filtered out with grep; the printed lines are unedited). The callbacks write a JSON file with the context keys they received (`json.dumps` of sorted keys).
+
+```text
+# airflow.sdk dag.test() (in-process), CH10_OUT_DIR=/tmp/ch10dt, DAG ch10_callbacks
+task states: {'boom': 'failed'} | run state: failed
+dag.json {"kind": "dag", "context_keys": ["conn", "dag", "dag_run", "data_interval_end", "data_interval_start", "ds", "ds_nodash", "inlet_events", "inlets", "logical_date", "macros", "map_index_template", "outlet_events", "outlets", "params", "partition_date", "partition_key", "prev_data_interval_end_success", "prev_data_interval_start_success", "prev_end_date_success", "prev_start_date_success", "reason", "run_id", "task", "task_instance", "task_instance_key_str", "task_reschedule_count", "task_state_store", "ti", "triggering_asset_events", "ts", "ts_nodash", "ts_nodash_with_tz", "var"], "has_ti": true, "ti_task_id": "boom", "dag_id": "ch10_callbacks", "exception": "None", "reason": "task_failure"}
+task.json {"kind": "task", "context_keys": ["conn", "dag", "dag_run", "data_interval_end", "data_interval_start", "ds", "ds_nodash", "exception", "inlet_events", "inlets", "logical_date", "macros", "map_index_template", "outlet_events", "outlets", "params", "partition_date", "partition_key", "prev_data_interval_end_success", "prev_data_interval_start_success", "prev_end_date_success", "prev_start_date_success", "run_id", "task", "task_instance", "task_instance_key_str", "task_reschedule_count", "task_state_store", "templates_dict", "ti", "triggering_asset_events", "ts", "ts_nodash", "ts_nodash_with_tz", "var"], "has_ti": true, "ti_task_id": "boom", "dag_id": "ch10_callbacks", "exception": "ValueError('forced failure for the callback demo')", "reason": null}
+
+# real api-server + scheduler + dag-processor, DAG ch10_callbacks, CH10_OUT_DIR=/tmp/ch10real
+run state: failed | task states: {'boom': 'failed'}
+dag.json {"kind": "dag", "context_keys": ["conn", "dag", "dag_run", "inlet_events", "inlets", "macros", "map_index_template", "outlet_events", "outlets", "params", "partition_date", "partition_key", "prev_end_date_success", "prev_start_date_success", "reason", "run_id", "task", "task_instance", "task_instance_key_str", "task_reschedule_count", "task_state_store", "ti", "triggering_asset_events", "var"], "has_ti": true, "ti_task_id": "boom", "dag_id": "ch10_callbacks", "exception": "None", "reason": "task_failure"}
+task.json {"kind": "task", "context_keys": ["conn", "dag", "dag_run", "exception", "inlet_events", "inlets", "macros", "map_index_template", "outlet_events", "outlets", "params", "partition_date", "partition_key", "prev_end_date_success", "prev_start_date_success", "run_id", "task", "task_instance", "task_instance_key_str", "task_reschedule_count", "task_state_store", "templates_dict", "ti", "triggering_asset_events", "var"], "has_ti": true, "ti_task_id": "boom", "dag_id": "ch10_callbacks", "exception": "ValueError('forced failure for the callback demo')", "reason": null}
+
+# FileNotifier (BaseNotifier subclass), DAG ch10_notifier, dag.test()
+task states: {'boom': 'failed'}
+notifier.json {"message": "ch10_notifier failed: boom"}
+
+# importability with warnings turned into errors
+OK   from airflow.sdk import BaseNotifier
+OK   from airflow.providers.slack.notifications.slack import SlackNotifier
+OK   from airflow.providers.smtp.notifications.smtp import SmtpNotifier
+FAIL from airflow.notifications.basenotifier import BaseNotifier -> DeprecatedImportWarning The `airflow.notifications.basenotifier.BaseNotifier` attribute is deprecated. Please use `'airflow.sdk.bases.notifier.BaseNotifier'`.
+```
+
+```console
+$ pytest -v tests/test_ch10_callbacks.py 2>&1 | grep -E 'PASSED|FAILED|passed|failed'
+tests/test_ch10_callbacks.py::test_callbacks_fire_on_forced_failure_in_process PASSED [ 33%]
+tests/test_ch10_callbacks.py::test_callbacks_fire_under_real_scheduler_and_dag_processor PASSED [ 66%]
+tests/test_ch10_callbacks.py::test_notifier_class_is_callable_callback_with_templated_message PASSED [100%]
+============================== 3 passed in 27.36s ==============================
+```
+
 ## Notes found while verifying (not output blocks)
 
 - Asset-triggered run (verified by `test_producer_emits_asset_event_and_consumer_run_has_no_logical_date`, which reserializes DAGs, runs the producer, then starts a real `airflow api-server` and `airflow scheduler` inside the container): the scheduler creates a DagRun with `run_type == asset_triggered` and `logical_date is None`. Inside the task, `get_current_context()` has NO `logical_date` key (an earlier version of the consumer that used `ctx["logical_date"]` failed with `KeyError: 'logical_date'` during development; that failure output was not recorded here), so `ctx.get("logical_date")` returns `None` and `"logical_date" in ctx` is `False`.
@@ -443,3 +477,12 @@ tests/test_ch09_testing.py::test_tasks_clear_flags_downstream_vs_dates PASSED [1
 - `airflow dags test` creates a real `manual__...` DagRun (listed by `dags list-runs`); `airflow tasks test` ran the task (`Done. Returned value was: 4`) but `dags list-runs` still printed `No data found`, i.e. no DagRun was listed afterwards (in this fresh DB).
 - `airflow dags list-import-errors` exits with code 1 when there are import errors (the table is on stdout); it needs `airflow dags reserialize` first. The broken file lives in `broken_dags/`, loaded explicitly by pointing `AIRFLOW__CORE__DAGS_FOLDER` / `DagBag(dag_folder=...)` at it; `dags/` stays warning- and error-free.
 - `airflow tasks clear`: `-d` is `--downstream` (a flag, takes no value), dates are `-s/--start-date` and `-e/--end-date`; `-d 2025-01-02` fails with `unrecognized arguments: 2025-01-02` and exit code 2 (the error is followed by the global help text). Real usage line is in the first block.
+
+### ch10 notes
+
+- Both the task-level callback (set through `default_args={"on_failure_callback": ...}`) and the DAG-level `on_failure_callback` fired on a forced failure, in-process (`dag.test()`) and under a real api-server + scheduler + dag-processor. Evidence is the JSON files the callbacks wrote and the metadata DB states (task `failed`, run `failed`), not log text.
+- Task-level context has an `exception` key (`ValueError('forced failure for the callback demo')`) and no `reason`. DAG-level context has `reason == "task_failure"` and no `exception` key.
+- `context["ti"]` IS present in the DAG-level callback in 3.4.0 in both modes, and was the failed task (`boom`). The docs still advise not to rely on task-instance variables in DAG-level callbacks; this shows only that on this simple single-failure DAG it was populated.
+- The key sets differ by mode: the in-process run also includes `ds`, `ds_nodash`, `ts`, `ts_nodash`, `ts_nodash_with_tz`, `logical_date`, `data_interval_start/end`, `prev_data_interval_*_success`; the real-scheduler callbacks do not. Tests therefore assert only a small common subset (`dag`, `dag_run`, `run_id`, `ti`, `task_instance`, `params`).
+- The real-scheduler run needs `airflow dag-processor` for the DAG-level callback (DAG callbacks are executed there); the helper starts it only when `dag_processor=True`. Without it was NOT tested, so no claim is made about what happens.
+- Notifiers: `from airflow.sdk import BaseNotifier` imports warning-free (the old `airflow.notifications.basenotifier` path raises `DeprecatedImportWarning`). `SlackNotifier` and `SmtpNotifier` also import warning-free in this image but were not run (no Slack/SMTP server). A custom `BaseNotifier` subclass works as a callback and its `message` template field was rendered (`ch10_notifier failed: boom`).

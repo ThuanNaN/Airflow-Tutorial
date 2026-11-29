@@ -74,7 +74,7 @@ def cli(env, *args):
 
 
 @contextlib.contextmanager
-def real_scheduler(extra_env=None):
+def real_scheduler(extra_env=None, dag_processor=False):
     """Start `airflow api-server` + `airflow scheduler`; yield (env, tails) and always clean up.
 
     `tails()` returns the log tails, to attach to assertion messages.
@@ -88,7 +88,7 @@ def real_scheduler(extra_env=None):
         **(extra_env or {}),
     )
     log_dir = tempfile.mkdtemp(prefix="sched-")
-    logs = {n: os.path.join(log_dir, f"{n}.log") for n in ("api-server", "scheduler")}
+    logs = {n: os.path.join(log_dir, f"{n}.log") for n in ("api-server", "scheduler", "dag-processor")}
 
     def tails():
         out = ""
@@ -106,6 +106,9 @@ def real_scheduler(extra_env=None):
             _wait_http(f"http://localhost:{port}/api/v2/version", time.time() + 90, "api-server")
             with open(logs["scheduler"], "w") as f:
                 procs.append(subprocess.Popen(["airflow", "scheduler"], env=env, stdout=f, stderr=subprocess.STDOUT))
+            if dag_processor:  # DAG-level callbacks are executed by the dag-processor
+                with open(logs["dag-processor"], "w") as f:
+                    procs.append(subprocess.Popen(["airflow", "dag-processor"], env=env, stdout=f, stderr=subprocess.STDOUT))
         except Exception as e:
             raise AssertionError(f"start-up failed: {e!r}{tails()}") from e
         yield env, tails
