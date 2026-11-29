@@ -21,15 +21,7 @@ def run_dag(dag_id, **kwargs):
     return dr, states
 
 
-def xcoms(dag_id, run_id):
-    """Return {(task_id, key): value} for a run, read from the metadata DB."""
-    from airflow.models.xcom import XComModel
-    from airflow.utils.session import create_session
-
-    with create_session() as session:
-        rows = (
-            session.query(XComModel)
-            .filter(XComModel.dag_id == dag_id, XComModel.run_id == run_id)
-            .all()
-        )
-        return {(r.task_id, r.key): r.value for r in rows}
+def xcom_values(dr, task_id, keys=("return_value",)):
+    """Pull XCom values for one task of a DagRun with the public TaskInstance.xcom_pull()."""
+    ti = next(t for t in dr.get_task_instances() if t.task_id == task_id)
+    return {k: ti.xcom_pull(task_ids=task_id, key=k) for k in keys}
