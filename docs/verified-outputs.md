@@ -168,6 +168,62 @@ tests/test_ch05_scheduling.py::test_producer_emits_asset_event_and_consumer_run_
 ```
 
 
+## ch06 - connections and variables
+
+Environment for the commands below: `AIRFLOW_VAR_CH06_GREETING=HeLLo-World`, `AIRFLOW_VAR_CH06_DB_PASSWORD=s3cr3t-value`, `AIRFLOW_CONN_CH06_DB=postgres://tutor:pw123@db.example.com:5433/lab`.
+
+```console
+$ airflow connections get ch06_db
+id   | conn_id | conn_type | description | host           | schema | login | password | port | is_encrypted | is_extra_encrypted | extra_dejson | get_uri                                       
+=====+=========+===========+=============+================+========+=======+==========+======+==============+====================+==============+===============================================
+None | ch06_db | postgres  | None        | db.example.com | lab    | tutor | pw123    | 5433 | True         | None               | {}           | postgres://tutor:pw123@db.example.com:5433/lab
+                                                                                                                                                                                                
+```
+
+```console
+$ airflow connections list
+Warning: This list only includes connections stored in the metadata database. `AIRFLOW_CONN_*` environment variables may also define connections -- including ones that override a database entry with 
+the same ID -- that will not appear here.
+
+No data found
+```
+
+```console
+$ airflow variables get ch06_greeting
+HeLLo-World
+```
+
+```console
+$ airflow variables get ch06_db_password
+s3cr3t-value
+```
+
+```console
+$ airflow variables list
+Warning: This list only includes variables stored in the metadata database. `AIRFLOW_VAR_*` environment variables may also define variables -- including ones that override a database entry with the 
+same ID -- that will not appear here.
+
+No data found
+```
+
+```console
+$ airflow dags test ch06_connections_variables 2>&1 | grep -E "variable   :|variable :|connection password|Done. Returned" | sed -E "s/ \[airflow[^]]*\] loc=.*//"
+normal variable   : HeLLo-World
+password variable : s3cr3t-value
+connection password: pw123
+2026-11-29T16:31:54.121800Z [info     ] Done. Returned value was: None
+2026-11-29T16:31:54.162317Z [info     ] Done. Returned value was: {'from_env': 'HeLLo-World', 'default_form': 'fallback', 'missing_raises': 'AirflowRuntimeError:VARIABLE_NOT_FOUND'}
+2026-11-29T16:31:54.215384Z [info     ] Done. Returned value was: HeLLo-World
+2026-11-29T16:31:54.251851Z [info     ] Done. Returned value was: {'conn_type': 'postgres', 'host': 'db.example.com', 'port': 5433, 'login': 'tutor', 'schema': 'lab', 'has_password': True}
+```
+```console
+$ pytest -v tests/test_ch06_connections_variables.py 2>&1 | grep -E 'PASSED|FAILED|passed|failed'
+tests/test_ch06_connections_variables.py::test_env_variable_template_and_connection PASSED [ 33%]
+tests/test_ch06_connections_variables.py::test_variable_is_not_in_database PASSED [ 66%]
+tests/test_ch06_connections_variables.py::test_cli_reads_env_connection PASSED [100%]
+============================== 3 passed in 6.98s ===============================
+```
+
 ## Notes found while verifying (not output blocks)
 
 - Asset-triggered run (verified by `test_producer_emits_asset_event_and_consumer_run_has_no_logical_date`, which reserializes DAGs, runs the producer, then starts a real `airflow api-server` and `airflow scheduler` inside the container): the scheduler creates a DagRun with `run_type == asset_triggered` and `logical_date is None`. Inside the task, `get_current_context()` has NO `logical_date` key (an earlier version of the consumer that used `ctx["logical_date"]` failed with `KeyError: 'logical_date'` during development; that failure output was not recorded here), so `ctx.get("logical_date")` returns `None` and `"logical_date" in ctx` is `False`.
@@ -176,3 +232,11 @@ tests/test_ch05_scheduling.py::test_producer_emits_asset_event_and_consumer_run_
 - A float XCom `20.0` is read back from the metadata DB as `20` (JSON round-trip); `20 == 20.0` in Python.
 - `airflow backfill create` prints nothing on stdout (exit code 0); verify with `airflow dags list-runs`. The `--to-date 2026-01-03` bound is midnight, so the 01-03 02:00 run is not created.
 - XCom values in the tests are read with the public `TaskInstance.xcom_pull()` on the DagRun's task instances (REST xcomEntries was not used). The ORM `DagRun.run_type` is a plain `str`, while `ctx["dag_run"].run_type` inside a task is an enum (`.value`).
+
+### ch06 notes
+
+- Variable lookup: the value is supplied only by `AIRFLOW_VAR_CH06_GREETING`; `test_variable_is_not_in_database` asserts the metadata DB has no `ch06_greeting` row. `airflow variables list` and `airflow connections list` print a warning that env-defined entries are not listed, then `No data found`; `airflow variables get` / `airflow connections get` do resolve env-defined entries.
+- `{{ var.value.ch06_greeting }}` resolves from the env var too (returned `HeLLo-World`). The old lesson's claim that the template reads the DB only is wrong.
+- `airflow.sdk.Variable.get` signature in 3.4.0: `(key, default=NOTSET, deserialize_json=False)`; the old `default_var=` keyword does not exist on this class. `Variable.get("missing")` inside a task raises `airflow.sdk.exceptions.AirflowRuntimeError` (an `Exception` subclass, not `KeyError`), error code `VARIABLE_NOT_FOUND`; the same exception was seen when called outside a task. `default="fallback"` returns the default. (The review saw `KeyError` with the legacy `airflow.models.Variable`; that class was not tested here.)
+- Connection API: `from airflow.sdk import BaseHook` then `BaseHook.get_connection("ch06_db")` imports warning-free (guarded by `test_dags_import`). `airflow.sdk.Connection` exposes `Connection.get(conn_id)`; only `BaseHook.get_connection` is used in the DAG. `airflow.sdk` has no `Variable`-style `Pool` or `Notifier` exports (only `BaseHook` matches `ook|ool|otif`).
+- Masking: under `airflow dags test` (in-process) and via the CLI, NOTHING was masked: the variable whose name contains `password` and the connection password were printed in clear. The `airflow connections get` table shows `password` (`pw123`) and `get_uri` in clear. Masking under a real scheduler/worker run was NOT verified, so no claim is made about it.
