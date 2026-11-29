@@ -445,6 +445,40 @@ tests/test_ch10_callbacks.py::test_notifier_class_is_callable_callback_with_temp
 ============================== 3 passed in 27.36s ==============================
 ```
 
+## ch11 - ML quality gate
+
+Output of a throwaway script (`tests/_tmp.py`, not committed) that runs `dag.test()` three times with a fresh work dir; log lines filtered out with grep, printed lines unedited. Model: `LogisticRegression`, data: `make_classification(n_samples=1000, n_features=20, n_informative=5, random_state=42)`, 80/20 split.
+
+```text
+# CH11_THRESHOLD=(unset, default 0.80)
+states: {'alert': 'skipped', 'deploy': 'success', 'evaluate': 'success', 'gate': 'success', 'prepare_data': 'success', 'train': 'success'}
+evaluate XCom: {'accuracy': 0.815, 'model_path': '/tmp/tmpq0pf2n0r/model.joblib'}
+files under work dir: ['data.npz', 'deployed/model.joblib', 'model.joblib']
+train rows: 800 test rows: 200 overlap: 0
+
+# CH11_THRESHOLD=0.5
+states: {'alert': 'skipped', 'deploy': 'success', 'evaluate': 'success', 'gate': 'success', 'prepare_data': 'success', 'train': 'success'}
+evaluate XCom: {'accuracy': 0.815, 'model_path': '/tmp/tmp1wycw_56/model.joblib'}
+files under work dir: ['data.npz', 'deployed/model.joblib', 'model.joblib']
+train rows: 800 test rows: 200 overlap: 0
+
+# CH11_THRESHOLD=1.01
+states: {'alert': 'success', 'deploy': 'skipped', 'evaluate': 'success', 'gate': 'success', 'prepare_data': 'success', 'train': 'success'}
+evaluate XCom: {'accuracy': 0.815, 'model_path': '/tmp/tmp0uh8ldoa/model.joblib'}
+files under work dir: ['alert.txt', 'data.npz', 'model.joblib']
+train rows: 800 test rows: 200 overlap: 0
+
+```
+
+```console
+$ pytest -v tests/test_ch11_ml_gate.py 2>&1 | grep -E 'PASSED|FAILED|passed|failed'
+tests/test_ch11_ml_gate.py::test_split_has_no_overlap PASSED             [ 25%]
+tests/test_ch11_ml_gate.py::test_gate_deploys_when_accuracy_meets_threshold PASSED [ 50%]
+tests/test_ch11_ml_gate.py::test_gate_alerts_when_accuracy_below_threshold PASSED [ 75%]
+tests/test_ch11_ml_gate.py::test_accuracy_is_deterministic PASSED        [100%]
+============================== 4 passed in 7.46s ===============================
+```
+
 ## Notes found while verifying (not output blocks)
 
 - Asset-triggered run (verified by `test_producer_emits_asset_event_and_consumer_run_has_no_logical_date`, which reserializes DAGs, runs the producer, then starts a real `airflow api-server` and `airflow scheduler` inside the container): the scheduler creates a DagRun with `run_type == asset_triggered` and `logical_date is None`. Inside the task, `get_current_context()` has NO `logical_date` key (an earlier version of the consumer that used `ctx["logical_date"]` failed with `KeyError: 'logical_date'` during development; that failure output was not recorded here), so `ctx.get("logical_date")` returns `None` and `"logical_date" in ctx` is `False`.
@@ -486,3 +520,11 @@ tests/test_ch10_callbacks.py::test_notifier_class_is_callable_callback_with_temp
 - The key sets differ by mode: the in-process run also includes `ds`, `ds_nodash`, `ts`, `ts_nodash`, `ts_nodash_with_tz`, `logical_date`, `data_interval_start/end`, `prev_data_interval_*_success`; the real-scheduler callbacks do not. Tests therefore assert only a small common subset (`dag`, `dag_run`, `run_id`, `ti`, `task_instance`, `params`).
 - The real-scheduler run needs `airflow dag-processor` for the DAG-level callback (DAG callbacks are executed there); the helper starts it only when `dag_processor=True`. Without it was NOT tested, so no claim is made about what happens.
 - Notifiers: `from airflow.sdk import BaseNotifier` imports warning-free (the old `airflow.notifications.basenotifier` path raises `DeprecatedImportWarning`). `SlackNotifier` and `SmtpNotifier` also import warning-free in this image but were not run (no Slack/SMTP server). A custom `BaseNotifier` subclass works as a callback and its `message` template field was rendered (`ch10_notifier failed: boom`).
+
+### ch11 notes
+
+- Accuracy on the held-out 200 test rows is `0.815` (LogisticRegression, fixed seeds), identical on every run (`test_accuracy_is_deterministic`). Default threshold constant `0.80` -> `deploy`; `CH11_THRESHOLD=0.5` -> `deploy`; `CH11_THRESHOLD=1.01` -> `alert`. The unselected branch is `skipped`; the DagRun ends `success` in both cases (asserted).
+- Train/test split: row indices are saved in `data.npz`; the test asserts the two index sets are disjoint and together cover all 1000 rows (800 + 200). The DAG itself also asserts disjointness before saving.
+- XCom holds only paths (`prepare_data`, `train`, `deploy`, `alert` return a path string) and `{"accuracy": float, "model_path": str}` from `evaluate`; the test asserts each serialised value is under 500 characters. The gate is flat (no TaskGroup), so the branch returns the plain ids `deploy` / `alert`.
+- Shared storage: tasks exchange files through `CH11_WORK_DIR` (a temp dir in the tests). This works because `dag.test()` runs everything in one process/container; with several workers the directory must be shared storage (not verified here).
+- Only the in-process `dag.test()` mode was run for this DAG, not a real scheduler.
