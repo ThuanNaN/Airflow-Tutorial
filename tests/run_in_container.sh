@@ -16,4 +16,4 @@ exec docker run --rm \
   -e AIRFLOW__CORE__LOAD_EXAMPLES=false \
   -e AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////tmp/airflow.db \
   -e PYTHONDONTWRITEBYTECODE=1 \
-  --entrypoint bash "$IMAGE" -c 'airflow db migrate >/dev/null 2>&1 && exec "$@"' _ "$@"
+  --entrypoint bash "$IMAGE" -c 'log=$(mktemp); airflow db migrate >"$log" 2>&1 || { cat "$log" >&2; exit 1; }; exec "$@"' _ "$@"
