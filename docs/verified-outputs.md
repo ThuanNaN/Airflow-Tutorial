@@ -224,6 +224,74 @@ tests/test_ch06_connections_variables.py::test_cli_reads_env_connection PASSED [
 ============================== 3 passed in 6.98s ===============================
 ```
 
+## ch08 - pools and concurrency
+
+Output of a small script (a throwaway `tests/_rec.py`, not committed) that used the same `real_scheduler()` helper as the tests: it set the pool, started a real `airflow api-server` + `airflow scheduler`, triggered the DAG with `airflow dags trigger`, then read each task instance's `start_date`/`end_date` from the metadata DB (shown as seconds after the first start). Task bodies sleep 3 s (`HOLD_SECONDS`).
+
+```console
+$ airflow pools set ch08_pool 1 "one slot"
+Pool ch08_pool created
+$ airflow pools list
+pool         | slots | description  | include_deferred | team_name
+=============+=======+==============+==================+==========
+default_pool | 128   | Default pool | False            | None     
+ch08_pool    | 1     | one slot     | False            | None     
+                                                                  
+$ airflow pools get ch08_pool
+pool      | slots | description | include_deferred | team_name
+==========+=======+=============+==================+==========
+ch08_pool | 1     | one slot    | False            | None     
+                                                              
+```
+
+```text
+# real scheduler, ch08_pools, pool slots=1
+work_a   pool=ch08_pool     start=+  0.0s end=+  4.7s state=success
+work_b   pool=ch08_pool     start=+  5.1s end=+  8.2s state=success
+work_c   pool=ch08_pool     start=+  9.1s end=+ 12.1s state=success
+max concurrent task instances: 1
+
+# real scheduler, ch08_pools, pool slots=3 (control)
+work_a   pool=ch08_pool     start=+  0.0s end=+  3.1s state=success
+work_b   pool=ch08_pool     start=+  0.0s end=+  3.1s state=success
+work_c   pool=ch08_pool     start=+  0.0s end=+  3.1s state=success
+max concurrent task instances: 3
+
+# real scheduler, ch08_max_active (max_active_tasks=2, default_pool)
+work_0   pool=default_pool  start=+  0.0s end=+  3.1s state=success
+work_1   pool=default_pool  start=+  0.0s end=+  3.1s state=success
+work_2   pool=default_pool  start=+  4.0s end=+  7.1s state=success
+work_3   pool=default_pool  start=+  4.0s end=+  7.1s state=success
+max concurrent task instances: 2
+```
+
+`airflow dags test` (in-process) on the same DAG, with the pool at 1 slot and then at 3 slots:
+
+```text
+# airflow dags test (in-process), ch08_pools, pool slots=1
+work_a   pool=ch08_pool     start=+  0.0s end=+  4.5s state=success
+work_b   pool=ch08_pool     start=+  4.5s end=+  7.6s state=success
+work_c   pool=ch08_pool     start=+  7.6s end=+ 10.7s state=success
+max concurrent task instances: 1
+
+# airflow dags test (in-process), ch08_pools, pool slots=3 (control)
+work_a   pool=ch08_pool     start=+  0.0s end=+  4.4s state=success
+work_c   pool=ch08_pool     start=+  4.4s end=+  7.5s state=success
+work_b   pool=ch08_pool     start=+  7.5s end=+ 10.6s state=success
+max concurrent task instances: 1
+```
+
+```console
+$ pytest -v tests/test_ch08_pools.py 2>&1 | grep -E 'PASSED|FAILED|passed|failed'
+tests/test_ch08_pools.py::test_pool_cli_set_get_list PASSED              [ 16%]
+tests/test_ch08_pools.py::test_pool_of_one_slot_serialises_tasks_under_real_scheduler PASSED [ 33%]
+tests/test_ch08_pools.py::test_control_pool_of_three_slots_allows_overlap PASSED [ 50%]
+tests/test_ch08_pools.py::test_max_active_tasks_caps_dag_concurrency PASSED [ 66%]
+tests/test_ch08_pools.py::test_dag_level_parameter_name PASSED           [ 83%]
+tests/test_ch08_pools.py::test_dags_test_runs_tasks_one_by_one_regardless_of_pool PASSED [100%]
+======================== 6 passed in 108.21s (0:01:48) =========================
+```
+
 ## Notes found while verifying (not output blocks)
 
 - Asset-triggered run (verified by `test_producer_emits_asset_event_and_consumer_run_has_no_logical_date`, which reserializes DAGs, runs the producer, then starts a real `airflow api-server` and `airflow scheduler` inside the container): the scheduler creates a DagRun with `run_type == asset_triggered` and `logical_date is None`. Inside the task, `get_current_context()` has NO `logical_date` key (an earlier version of the consumer that used `ctx["logical_date"]` failed with `KeyError: 'logical_date'` during development; that failure output was not recorded here), so `ctx.get("logical_date")` returns `None` and `"logical_date" in ctx` is `False`.
@@ -240,3 +308,11 @@ tests/test_ch06_connections_variables.py::test_cli_reads_env_connection PASSED [
 - `airflow.sdk.Variable.get` signature in 3.4.0: `(key, default=NOTSET, deserialize_json=False)`; the old `default_var=` keyword does not exist on this class. `Variable.get("missing")` inside a task raises `airflow.sdk.exceptions.AirflowRuntimeError` (an `Exception` subclass, not `KeyError`), error code `VARIABLE_NOT_FOUND`; the same exception was seen when called outside a task. `default="fallback"` returns the default. (The review saw `KeyError` with the legacy `airflow.models.Variable`; that class was not tested here.)
 - Connection API: `from airflow.sdk import BaseHook` then `BaseHook.get_connection("ch06_db")` imports warning-free (guarded by `test_dags_import`). `airflow.sdk.Connection` exposes `Connection.get(conn_id)`; only `BaseHook.get_connection` is used in the DAG. `airflow.sdk` has no `Variable`-style `Pool` or `Notifier` exports (only `BaseHook` matches `ook|ool|otif`).
 - Masking: under `airflow dags test` (in-process) and via the CLI, NOTHING was masked: the variable whose name contains `password` and the connection password were printed in clear. The `airflow connections get` table shows `password` (`pw123`) and `get_uri` in clear. Masking under a real scheduler/worker run was NOT verified, so no claim is made about it.
+
+### ch08 notes
+
+- Pool enforcement was observed ONLY under a real scheduler. `airflow dags test` ran the three tasks strictly one after another even when the pool had 3 slots, so it neither shows nor proves pool slot limits; use a real scheduler (or the control run) to demonstrate pools.
+- Under the real scheduler, a 1-slot pool gave non-overlapping `[start_date, end_date]` intervals (max concurrency 1); the same DAG with a 3-slot pool had all three tasks starting together (max concurrency 3). The tests assert both, from the metadata DB. A first run of the test with `pool=` removed from the DAG failed with an overlap assertion (RED).
+- `max_active_tasks=2` (DAG parameter, not `max_active_tasks_per_dag`) kept at most 2 of 4 tasks running at once (max concurrency 2, second pair started ~4 s later). `get_dag("ch08_max_active").max_active_tasks == 2`.
+- The pool of one slot shows a gap of ~0.4-0.9 s between one task's end and the next start (scheduling latency); the numbers vary run to run.
+- `airflow pools set` prints `Pool ch08_pool created`; `airflow pools list/get` print the table above (columns `pool | slots | description | include_deferred | team_name`).
