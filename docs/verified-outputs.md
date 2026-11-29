@@ -392,7 +392,7 @@ dags-folder | broken_syntax.py | Traceback (most recent call last):
 ```
 
 ```console
-$ cd dags && python -c "import ch09_testing as m; print(m.transform.function(4), m.extract.function())"  # via a short script
+$ python <throwaway script: sys.path.insert(0, "dags"); import ch09_testing as m; print(type(m.transform).__name__, callable(m.transform.function)); print(m.transform.function(4)); print(m.extract.function())>
 _TaskDecorator True
 transform.function(4) -> 17
 extract.function() -> 4
