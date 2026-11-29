@@ -10,11 +10,12 @@ trong [`docs/verified-outputs.md`](docs/verified-outputs.md). Mọi lệnh, outp
 - Lần chạy đầu `tests/run_in_container.sh` tự build image dẫn xuất `airflow-tutorial:3.4.0` từ `Dockerfile`
   (`FROM apache/airflow:3.4.0` + pytest, scikit-learn, pandas, joblib, numpy đã ghim phiên bản). Bước build tải các gói PyPI đó
   và cần image gốc `apache/airflow:3.4.0` (phải có sẵn hoặc được tải về).
-- Image `airflow-tutorial:3.4.0` đã đo trên máy tác giả bằng `docker images`: disk usage 3.22GB, content size 651MB.
+- Kích thước image đo bằng `docker images` ngày 2026-11-30 (xem mục "Image sizes and smoke run" trong `docs/verified-outputs.md`): `apache/airflow:3.4.0` disk usage 3.2GB / content size 648MB; `airflow-tutorial:3.4.0` disk usage 3.22GB / content size 651MB.
 
 ## Chạy một DAG
 
 ```bash
+# Lưu ý: repo GitHub này chưa được publish; ghi chú này sẽ bị xóa khi repo có mặt.
 git clone https://github.com/ThuanNaN/Airflow-Tutorial.git
 cd Airflow-Tutorial
 
@@ -88,12 +89,13 @@ Capstone `du_an_tong_hop`: accuracy `0.925` trên mọi lần chạy.
 
 Toàn bộ suite, đo trong lúc phát triển (ghi trong `docs/verified-outputs.md`):
 `tests/run_in_container.sh pytest -q tests` -> `49 passed in 251.26s (0:04:11)`.
-Chạy `bash tests/smoke.sh` ngày 2026-11-29: dòng cuối `49 passed in 251.25s (0:04:11)`, exit code 0.
+Chạy `bash tests/smoke.sh` ngày 2026-11-29: dòng cuối `49 passed in 251.25s (0:04:11)`, exit code 0 (ghi trong mục "Image sizes and smoke run" của `docs/verified-outputs.md`).
 
 ## Những gì KHÔNG được kiểm chứng ở đây
 
 - CeleryExecutor nhiều worker; KubernetesExecutor và KubernetesPodOperator.
 - Gửi email thật (SMTP) và Slack: `SmtpNotifier`/`SlackNotifier` chỉ được import, chưa chạy.
+- `on_failure_callback` cấp DAG khi KHÔNG có `airflow dag-processor`: chưa thử (test ch10 dưới scheduler thật luôn chạy kèm dag-processor), nên không có khẳng định nào.
 - StatsD / Prometheus metrics.
 - Secret backend.
 - MLflow và Feast.

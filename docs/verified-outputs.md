@@ -657,3 +657,25 @@ Full suite: `tests/run_in_container.sh pytest -q tests` -> `49 passed in 251.26s
 - XCom holds only paths (`prepare_data`, `train`, `deploy`, `alert` return a path string) and `{"accuracy": float, "model_path": str}` from `evaluate`; the test asserts each serialised value is under 500 characters. The gate is flat (no TaskGroup), so the branch returns the plain ids `deploy` / `alert`.
 - Shared storage: tasks exchange files through `CH11_WORK_DIR` (a temp dir in the tests). This works because `dag.test()` runs everything in one process/container; with several workers the directory must be shared storage (not verified here).
 - Only the in-process `dag.test()` mode was run for this DAG, not a real scheduler.
+
+## Image sizes and smoke run
+
+Captured 2026-11-30.
+
+```console
+$ docker images apache/airflow
+IMAGE                  ID             DISK USAGE   CONTENT SIZE   EXTRA
+apache/airflow:3.4.0   a8d9d19c563c        3.2GB          648MB        
+$ docker images airflow-tutorial
+IMAGE                    ID             DISK USAGE   CONTENT SIZE   EXTRA
+airflow-tutorial:3.4.0   3cb786f1460b       3.22GB          651MB        
+```
+
+```console
+$ bash tests/smoke.sh
+...
+49 passed in 251.25s (0:04:11)
+EXIT 0
+```
+
+(The `EXIT 0` line is the exit code, appended by the wrapper that ran the script; the progress dots are elided.)
