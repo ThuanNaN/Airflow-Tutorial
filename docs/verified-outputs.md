@@ -393,17 +393,24 @@ ch09_testing | manual__2026-11-29T16:45:11.465893+00:00 | success | 2026-11-29T1
 
 ```console
 $ AIRFLOW__CORE__DAGS_FOLDER=/opt/airflow/repo/broken_dags airflow dags reserialize >/dev/null 2>&1; AIRFLOW__CORE__DAGS_FOLDER=/opt/airflow/repo/broken_dags airflow dags list-import-errors
-bundle_name | filepath         | error                                                                         
-============+==================+===============================================================================
-dags-folder | broken_syntax.py | Traceback (most recent call last):                                            
-            |                  |   File "<frozen importlib._bootstrap_external>", line 1091, in source_to_code 
-            |                  |   File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed
-            |                  |   File "/opt/airflow/repo/broken_dags/broken_syntax.py", line 7               
-            |                  |     message = "unterminated string                                            
-            |                  |               ^                                                               
-            |                  | SyntaxError: unterminated string literal (detected at line 7)                 
-            |                  |                                                                               
-                                                                                                               
+bundle_name | filepath            | error                                                                          
+============+=====================+================================================================================
+dags-folder | broken_syntax.py    | Traceback (most recent call last):                                             
+            |                     |   File "<frozen importlib._bootstrap_external>", line 1091, in source_to_code  
+            |                     |   File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed 
+            |                     |   File "/opt/airflow/repo/broken_dags/broken_syntax.py", line 7                
+            |                     |     message = "unterminated string                                             
+            |                     |               ^                                                                
+            |                     | SyntaxError: unterminated string literal (detected at line 7)                  
+            |                     |                                                                                
+dags-folder | broken_nameerror.py | Traceback (most recent call last):                                             
+            |                     |   File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed 
+            |                     |   File "/opt/airflow/repo/broken_dags/broken_nameerror.py", line 5, in <module>
+            |                     |     @dag(schedule=None)                                                        
+            |                     |      ^^^                                                                       
+            |                     | NameError: name 'dag' is not defined                                           
+            |                     |                                                                                
+                                                                                                                   
 [exit code: 1]
 ```
 
@@ -495,6 +502,110 @@ tests/test_ch11_ml_gate.py::test_accuracy_is_deterministic PASSED        [100%]
 ============================== 4 passed in 7.46s ===============================
 ```
 
+## capstone - sentiment pipeline `du_an_tong_hop`
+
+Output of a throwaway script (`tests/_tmp.py`, not committed) that runs `dag.test()` once per scenario with a fresh `CAPSTONE_WORK_DIR`; log lines filtered out with grep, printed lines unedited. Data: 1000 unique synthetic Vietnamese review sentences (diacritics kept; tokenizer is sklearn's Unicode-aware default), `numpy.random.RandomState(42)`, ~3% flipped labels, 80/20 stratified split by row; model: TF-IDF + `LogisticRegression`. Default threshold `0.85`.
+
+```text
+# first run, no previous model, default threshold
+states: {'build_features': 'success', 'delivery.deploy_model_task': 'success', 'delivery.rollback_check': 'success', 'evaluate': 'success', 'gate': 'success', 'generate_data': 'success', 'notify': 'success', 'skip_deploy': 'skipped', 'train': 'success'} run: success
+evaluate XCom: {'accuracy': 0.925, 'model_path': '/tmp/tmp11tpgucu/current/model.joblib'}
+gate followed: {'followed': ['delivery.rollback_check']}
+rollback_check XCom: {'action': 'deploy', 'reason': 'no_previous_model', 'new_accuracy': 0.925, 'previous_accuracy': None}
+notify.txt: 'deploy: accuracy 0.9250\n'
+files: ['current/delivery.json', 'current/model.joblib', 'current/notify.txt', 'current/test.csv', 'current/tfidf.joblib', 'current/train.csv', 'deployed/model.joblib']
+train rows: 800 test rows: 200 overlapping texts: 0
+
+# previous model is better (trained on train+test rows)
+states: {'build_features': 'success', 'delivery.deploy_model_task': 'success', 'delivery.rollback_check': 'success', 'evaluate': 'success', 'gate': 'success', 'generate_data': 'success', 'notify': 'success', 'skip_deploy': 'skipped', 'train': 'success'} run: success
+evaluate XCom: {'accuracy': 0.925, 'model_path': '/tmp/tmpbaue_a2i/current/model.joblib'}
+gate followed: {'followed': ['delivery.rollback_check']}
+rollback_check XCom: {'action': 'rollback', 'reason': 'new_model_worse', 'new_accuracy': 0.925, 'previous_accuracy': 0.955}
+notify.txt: 'rollback: accuracy 0.9250\n'
+files: ['current/delivery.json', 'current/model.joblib', 'current/notify.txt', 'current/test.csv', 'current/tfidf.joblib', 'current/train.csv', 'deployed/model.joblib']
+train rows: 800 test rows: 200 overlapping texts: 0
+
+# previous model is worse (trained on 12 rows)
+states: {'build_features': 'success', 'delivery.deploy_model_task': 'success', 'delivery.rollback_check': 'success', 'evaluate': 'success', 'gate': 'success', 'generate_data': 'success', 'notify': 'success', 'skip_deploy': 'skipped', 'train': 'success'} run: success
+evaluate XCom: {'accuracy': 0.925, 'model_path': '/tmp/tmpjaa9plc7/current/model.joblib'}
+gate followed: {'followed': ['delivery.rollback_check']}
+rollback_check XCom: {'action': 'deploy', 'reason': 'new_model_not_worse', 'new_accuracy': 0.925, 'previous_accuracy': 0.495}
+notify.txt: 'deploy: accuracy 0.9250\n'
+files: ['current/delivery.json', 'current/model.joblib', 'current/notify.txt', 'current/test.csv', 'current/tfidf.joblib', 'current/train.csv', 'deployed/model.joblib']
+train rows: 800 test rows: 200 overlapping texts: 0
+
+# CAPSTONE_THRESHOLD=1.01
+states: {'build_features': 'success', 'delivery.deploy_model_task': 'skipped', 'delivery.rollback_check': 'skipped', 'evaluate': 'success', 'gate': 'success', 'generate_data': 'success', 'notify': 'success', 'skip_deploy': 'success', 'train': 'success'} run: success
+evaluate XCom: {'accuracy': 0.925, 'model_path': '/tmp/tmp1y_4xp71/current/model.joblib'}
+gate followed: {'followed': ['skip_deploy']}
+notify.txt: 'skipped: accuracy 0.9250 below threshold\n'
+files: ['current/model.joblib', 'current/notify.txt', 'current/skipped.json', 'current/test.csv', 'current/tfidf.joblib', 'current/train.csv']
+train rows: 800 test rows: 200 overlapping texts: 0
+```
+
+Recorded ranges: accuracy on the 200 held-out rows is `0.925` on every run (deterministic); the test asserts `0.90 <= accuracy < 1.0`. Leaky reference model (trained on train+test rows) scores `0.955`; a 12-row model scores `0.495`.
+
+```console
+$ pytest -v tests/test_capstone.py 2>&1 | grep -E 'PASSED|FAILED|passed|failed'
+tests/test_capstone.py::test_first_run_has_no_previous_model_and_deploys PASSED [ 11%]
+tests/test_capstone.py::test_gate_blocks_when_accuracy_below_threshold PASSED [ 22%]
+tests/test_capstone.py::test_rollback_check_compares_with_previously_deployed_model_before_overwrite PASSED [ 33%]
+tests/test_capstone.py::test_better_new_model_overwrites_worse_previous PASSED [ 44%]
+tests/test_capstone.py::test_split_has_no_row_overlap_and_accuracy_is_not_trivial PASSED [ 55%]
+tests/test_capstone.py::test_accuracy_is_deterministic PASSED            [ 66%]
+tests/test_capstone.py::test_vietnamese_diacritics_survive_tokenizing PASSED [ 77%]
+tests/test_capstone.py::test_xcom_carries_only_paths_and_metrics PASSED  [ 88%]
+tests/test_capstone.py::test_dag_structure PASSED                        [100%]
+============================== 9 passed in 9.86s ===============================
+```
+
+## broken-dags - "AI gets it wrong" files in `broken_dags/`
+
+Commands run inside `tests/run_in_container.sh bash <script>`; a one-file temp dir is used as the DAG folder so each run sees only the file under test. Lines starting with a timestamp (`...Z [info`) were filtered out; nothing else is edited.
+
+```console
+$ AIRFLOW__CORE__DAGS_FOLDER=<dir containing only broken_reserved_kwarg.py> airflow dags test broken_reserved_kwarg 2>&1 | grep -E '^(ValueError|airflow.sdk.exceptions)|DagRun failed'
+ValueError: The key 'logical_date' in args is a part of kwargs and therefore reserved.
+DagRun failed
+exit code: 1
+$ AIRFLOW__CORE__DAGS_FOLDER=<dir containing only broken_branch_prefix.py> airflow dags test broken_branch_prefix 2>&1 | grep -E '^(ValueError|airflow.sdk.exceptions)|DagRun failed'
+airflow.sdk.exceptions.AirflowException: 'branch_task_ids' must contain only valid task_ids. Invalid tasks found: {'deploy_model_task'}.
+nameerror import_errors last line: ["NameError: name 'dag' is not defined"]
+syntax import_errors last line: ['SyntaxError: unterminated string literal (detected at line 7)']
+dup task ids: ['extract', 'extract__1']
+warn captured_warnings entry: deprecated_import.py:4: airflow.utils.deprecation_tools.DeprecatedImportWarning: The `airflow.decorators.dag` attribute is deprecated. Please use `'airflow.sdk.dag'`.
+warn captured_warnings entry: deprecated_import.py:4: airflow.utils.deprecation_tools.DeprecatedImportWarning: The `airflow.decorators.task` attribute is deprecated. Please use `'airflow.sdk.task'`.
+```
+
+The `warn` lines were printed twice by this script (the two distinct messages are shown once; the test asserts both messages are in `bag.captured_warnings`).
+
+Asset-triggered consumer reading `ctx["logical_date"]` (`broken_dags/broken_asset_logical_date.py`), verified under a real `airflow api-server` + `airflow scheduler` (not just parsing): the scheduler created an `asset_triggered` DagRun, the task ended `failed`, and the structured task-log record carried this error detail (copied from the failing-run output during development; `test_asset_triggered_run_has_no_logical_date_key` asserts the pair on every run):
+
+```text
+error_detail=[{'exc_type': 'KeyError', 'exc_value': "'logical_date'", ...
+```
+
+```console
+$ pytest -v tests/test_broken.py 2>&1 | grep -E 'PASSED|FAILED|passed|failed'
+tests/test_broken.py::test_missing_dag_import_is_a_name_error PASSED     [ 14%]
+tests/test_broken.py::test_syntax_error_file PASSED                      [ 28%]
+tests/test_broken.py::test_reserved_kwarg_positional_collision PASSED    [ 42%]
+tests/test_broken.py::test_branch_without_group_prefix PASSED            [ 57%]
+tests/test_broken.py::test_same_task_called_twice_gets_suffixed_id PASSED [ 71%]
+tests/test_broken.py::test_deprecated_import_is_caught_by_captured_warnings PASSED [ 85%]
+tests/test_broken.py::test_asset_triggered_run_has_no_logical_date_key PASSED [100%]
+============================== 7 passed in 38.83s ==============================
+```
+
+### capstone and broken-dags notes
+
+- Branch XCom: a `@task.branch` pushes no `return_value` XCom in 3.4.0 (`xcom_pull` returned `None`); the chosen ids are in the `skipmixin_key` XCom (`{'followed': ['delivery.rollback_check']}`), which is what the tests assert. Because only the group's root (`delivery.rollback_check`) is directly downstream of `gate`, that is the id the gate returns; `delivery.deploy_model_task` is not a valid return value there.
+- Reserved kwarg: declaring `def show(logical_date)` is NOT enough. Calling `show(logical_date="...")` ran fine (state `success`, returned `2025-01-01`); the `ValueError` appears only when the argument is passed positionally (`show("2025-01-01")`), because `KeywordParameters.determine` rejects an args name that is also a context key.
+- Running a broken DAG: in-process `dag.test()` on a DagBag pointed at `broken_dags/` raised `AirflowException: Cannot create DagRun for DAG broken_branch_prefix because the dag is not serialized` (it is outside the configured DAG folder), so the run-time cases use `airflow dags test` in a subprocess with `AIRFLOW__CORE__DAGS_FOLDER` set to a temp dir.
+- `tests/run_in_container.sh` was not changed; no `sys.path` tweaks were needed: `dags/sentiment_helpers/` is imported by the tasks because Airflow puts the DAG folder on `sys.path`. The helper contains neither the word "airflow" nor "dag", so the DagBag safe-mode scan skips it; `tests/test_dags_import.py` still passes.
+
+Full suite: `tests/run_in_container.sh pytest -q tests` -> `49 passed in 251.26s (0:04:11)`, no warnings.
+
 ## Notes found while verifying (not output blocks)
 
 - Asset-triggered run (verified by `test_producer_emits_asset_event_and_consumer_run_has_no_logical_date`, which reserializes DAGs, runs the producer, then starts a real `airflow api-server` and `airflow scheduler` inside the container): the scheduler creates a DagRun with `run_type == asset_triggered` and `logical_date is None`. Inside the task, `get_current_context()` has NO `logical_date` key (an earlier version of the consumer that used `ctx["logical_date"]` failed with `KeyError: 'logical_date'` during development; that failure output was not recorded here), so `ctx.get("logical_date")` returns `None` and `"logical_date" in ctx` is `False`.
@@ -521,6 +632,8 @@ tests/test_ch11_ml_gate.py::test_accuracy_is_deterministic PASSED        [100%]
 - `airflow pools set` prints `Pool ch08_pool created`; `airflow pools list/get` print the table above (columns `pool | slots | description | include_deferred | team_name`).
 
 ### ch09 notes
+
+- Re-recorded in Task 4: `broken_dags/` now holds several deliberately broken DAGs, so the `list-import-errors` block above lists two files (`broken_syntax.py` and `broken_nameerror.py`); `test_dagbag_reports_deliberately_broken_dag_outside_dags_folder` now loads the single file `broken_dags/broken_syntax.py`.
 
 - `DagBag(dag_folder=..., include_examples=False)` raises `TypeError` mentioning `include_examples` (asserted); `DagBag(dag_folder=...)` works and exposes `import_errors` and `dags`.
 - Unit-testing a `@task`: the decorated object has a `.function` attribute holding the plain function in 3.4.0 (`transform.function(4) == 17`), no scheduler or DB needed. The DAG's `task_dict["transform"].python_callable(4)` also works.

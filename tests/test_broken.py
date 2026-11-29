@@ -138,30 +138,40 @@ def test_asset_triggered_run_has_no_logical_date_key(one_dag_folder):
         cli(env, "dags", "unpause", "broken_asset_logical_date")
         cli(env, "dags", "test", "broken_asset_producer")
 
+    def forget_events():  # the metadata DB is shared with other tests (ch05 counts AssetEvents)
+        from airflow.models.asset import AssetEvent
+        from airflow.utils.session import create_session
+
+        with create_session() as s:
+            s.query(AssetEvent).filter(AssetEvent.source_dag_id == "broken_asset_producer").delete()
+
     state, runs, diag = None, [], ""
-    with real_scheduler(extra_env=extra, before_start=register_and_produce) as (env, tails):
-        try:
-            deadline = time.time() + 120
-            while time.time() < deadline:
-                runs = [r for r in DagRun.find(dag_id="broken_asset_logical_date") if str(r.run_type) == "asset_triggered"]
-                if runs:
-                    tis = runs[0].get_task_instances()
-                    state = str(tis[0].state) if tis else None
-                    if state in ("success", "failed"):
-                        break
-                time.sleep(2)
-        finally:
-            diag = tails()
-        errors = []  # structured task-log records of the failed attempt: (exc_type, exc_value)
-        for p in Path(env.get("AIRFLOW_HOME", "/opt/airflow")).rglob("attempt=*.log"):
-            if "broken_asset_logical_date" not in str(p):
-                continue
-            for line in p.read_text().splitlines():
-                try:
-                    record = json.loads(line)
-                except ValueError:
+    try:
+        with real_scheduler(extra_env=extra, before_start=register_and_produce) as (env, tails):
+            try:
+                deadline = time.time() + 120
+                while time.time() < deadline:
+                    runs = [r for r in DagRun.find(dag_id="broken_asset_logical_date") if str(r.run_type) == "asset_triggered"]
+                    if runs:
+                        tis = runs[0].get_task_instances()
+                        state = str(tis[0].state) if tis else None
+                        if state in ("success", "failed"):
+                            break
+                    time.sleep(2)
+            finally:
+                diag = tails()
+            errors = []  # structured task-log records of the failed attempt: (exc_type, exc_value)
+            for p in Path(env.get("AIRFLOW_HOME", "/opt/airflow")).rglob("attempt=*.log"):
+                if "broken_asset_logical_date" not in str(p):
                     continue
-                errors += [(d.get("exc_type"), d.get("exc_value")) for d in record.get("error_detail", [])]
+                for line in p.read_text().splitlines():
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    errors += [(d.get("exc_type"), d.get("exc_value")) for d in record.get("error_detail", [])]
+    finally:
+        forget_events()
     assert len(runs) == 1, f"no asset_triggered run{diag}"
     assert state == "failed", f"state={state}{diag}"
     assert ("KeyError", "'logical_date'") in errors, f"{errors}{diag}"  # i.e. KeyError: 'logical_date'

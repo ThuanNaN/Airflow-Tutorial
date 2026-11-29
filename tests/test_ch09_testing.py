@@ -30,7 +30,8 @@ def test_dagbag_include_examples_kwarg_is_gone():
 
 
 def test_dagbag_reports_deliberately_broken_dag_outside_dags_folder():
-    bag = DagBag(dag_folder=str(BROKEN))
+    # one file, not the whole folder: broken_dags/ also holds the other deliberately broken DAGs
+    bag = DagBag(dag_folder=str(BROKEN / "broken_syntax.py"))
     assert list(bag.import_errors) == [str(BROKEN / "broken_syntax.py")]
     assert "SyntaxError" in next(iter(bag.import_errors.values()))
     assert bag.dags == {}
