@@ -1,4 +1,5 @@
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -84,36 +85,45 @@ def test_producer_emits_asset_event_and_consumer_run_has_no_logical_date():
     # execution API server, so start both for real.
     log_dir = tempfile.mkdtemp(prefix="ch05-")
     logs = {n: os.path.join(log_dir, f"{n}.log") for n in ("api-server", "scheduler")}
+
+    def tails():
+        out = ""
+        for n, path in logs.items():
+            if os.path.exists(path):
+                with open(path) as f:
+                    out += f"\n--- {n} log (tail) ---\n" + "".join(f.readlines()[-60:])
+        return out
+
     procs = []
     state = None
-    run = None
+    runs = []
     try:
-        with open(logs["api-server"], "w") as f:
-            procs.append(subprocess.Popen(["airflow", "api-server", "--port", str(port)], env=env, stdout=f, stderr=subprocess.STDOUT))
-        _wait_http(f"http://localhost:{port}/api/v2/version", time.time() + 90, "api-server")
-        with open(logs["scheduler"], "w") as f:
-            procs.append(subprocess.Popen(["airflow", "scheduler"], env=env, stdout=f, stderr=subprocess.STDOUT))
+        try:
+            with open(logs["api-server"], "w") as f:
+                procs.append(subprocess.Popen(["airflow", "api-server", "--port", str(port)], env=env, stdout=f, stderr=subprocess.STDOUT))
+            _wait_http(f"http://localhost:{port}/api/v2/version", time.time() + 90, "api-server")
+            with open(logs["scheduler"], "w") as f:
+                procs.append(subprocess.Popen(["airflow", "scheduler"], env=env, stdout=f, stderr=subprocess.STDOUT))
 
-        deadline = time.time() + 120
-        while time.time() < deadline:
-            runs = DagRun.find(dag_id="ch05_asset_consumer")
-            run = runs[0] if runs else None
-            if run is not None:
-                tis = run.get_task_instances()
-                state = str(tis[0].state) if tis else None
-                if state in ("success", "failed"):
-                    break
-            time.sleep(2)
+            deadline = time.time() + 120
+            while time.time() < deadline:
+                runs = [r for r in DagRun.find(dag_id="ch05_asset_consumer") if str(r.run_type) == "asset_triggered"]
+                if runs:
+                    tis = runs[0].get_task_instances()
+                    state = str(tis[0].state) if tis else None
+                    if state in ("success", "failed"):
+                        break
+                time.sleep(2)
+        except Exception as e:
+            raise AssertionError(f"start-up/wait sequence failed: {e!r}{tails()}") from e
     finally:
         for p in procs:
             _stop(p)
+        diag = tails() if state != "success" else ""
+        shutil.rmtree(log_dir, ignore_errors=True)
 
-    diag = ""
-    if state != "success":
-        for n, path in logs.items():
-            with open(path) as f:
-                diag += f"\n--- {n} log (tail) ---\n" + "".join(f.readlines()[-60:])
-    assert run is not None, f"scheduler never created a consumer run{diag}"
+    assert len(runs) == 1, f"expected exactly one asset_triggered consumer run, got {len(runs)}{diag}"
+    run = runs[0]
     assert state == "success", f"consumer task state={state}{diag}"
 
     assert str(run.run_type) == "asset_triggered"  # ORM column is a plain str
