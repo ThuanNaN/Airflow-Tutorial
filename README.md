@@ -20,7 +20,6 @@ Dockerfile (apache/airflow:3.4.0 + pytest, ...) -> image airflow-tutorial:3.4.0
 ## Chạy một DAG
 
 ```bash
-# Lưu ý: repo GitHub này chưa được publish; ghi chú này sẽ bị xóa khi repo có mặt.
 git clone https://github.com/ThuanNaN/Airflow-Tutorial.git
 cd Airflow-Tutorial
 
