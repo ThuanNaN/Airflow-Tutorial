@@ -660,7 +660,7 @@ Full suite: `tests/run_in_container.sh pytest -q tests` -> `49 passed in 251.26s
 
 ## Image sizes and smoke run
 
-Captured 2026-11-30.
+Image sizes captured 2026-11-30.
 
 ```console
 $ docker images apache/airflow
@@ -670,6 +670,8 @@ $ docker images airflow-tutorial
 IMAGE                    ID             DISK USAGE   CONTENT SIZE   EXTRA
 airflow-tutorial:3.4.0   3cb786f1460b       3.22GB          651MB        
 ```
+
+Smoke run captured 2026-11-29.
 
 ```console
 $ bash tests/smoke.sh

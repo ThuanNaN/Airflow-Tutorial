@@ -4,6 +4,11 @@ Kho đối chiếu (verification source) của khóa **Apache Airflow 3.4.0** (V
 mỗi DAG trong `dags/` là bản chạy được của một chương, kèm test chạy trong container Docker và output thật đã chụp
 trong [`docs/verified-outputs.md`](docs/verified-outputs.md). Mọi lệnh, output và con số trong bài học phải khớp file đó.
 
+```text
+Dockerfile (apache/airflow:3.4.0 + pytest, ...) -> image airflow-tutorial:3.4.0
+  -> dags/ và broken_dags/  -> tests/ (pytest, chạy trong container)  -> docs/verified-outputs.md (output thật)
+```
+
 ## Yêu cầu
 
 - Docker (đang chạy). Không cần cài Python hay Airflow trên máy.
@@ -59,7 +64,7 @@ và không có `DeprecationWarning` của Airflow (`bag.captured_warnings == {}`
 | capstone | `dags/du_an_tong_hop.py` (+ `dags/sentiment_helpers/`) | `tests/test_capstone.py` | capstone - sentiment pipeline `du_an_tong_hop` |
 | "AI gets it wrong" | `broken_dags/*.py` | `tests/test_broken.py` | broken-dags |
 
-Số chương = số thứ tự topic của khóa. Không có DAG cho ch07 trong repo này. `tests/helpers.py` chứa helper dùng chung
+Số chương = số thứ tự topic của khóa, không tính bài giới thiệu. Không có DAG cho ch07 trong repo này. `tests/helpers.py` chứa helper dùng chung
 (chạy DAG, đọc XCom, dựng scheduler thật).
 
 ## Output đã kiểm chứng (trích nguyên văn)
